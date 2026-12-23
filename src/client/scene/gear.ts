@@ -45,6 +45,38 @@ function leatherGrain(): THREE.CanvasTexture | null {
   return (grainTex = t);
 }
 
+/** Leather that has been played with: oiled dark in patches, rubbed pale in others, creased across (multiplies each glove's own colour). */
+let patinaTex: THREE.CanvasTexture | null | undefined;
+function patina(): THREE.CanvasTexture | null {
+  if (patinaTex !== undefined) return patinaTex;
+  if (typeof document === 'undefined') return (patinaTex = null);
+  const N = 128, cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#f3ede6';
+  g.fillRect(0, 0, N, N);
+  let seed = 23;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const tiled = (draw: (ox: number, oy: number) => void) => { for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) draw(ox, oy); };
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * N, y = rnd() * N, r = 10 + rnd() * 26, col = rnd() < 0.55 ? '92,62,44' : '255,246,226';
+    tiled((ox, oy) => {
+      const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      gr.addColorStop(0, `rgba(${col},0.3)`); gr.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = gr; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+    });
+  }
+  for (let i = 0; i < 40; i++) {
+    const x = rnd() * N, y = rnd() * N, l = 8 + rnd() * 24, d = (rnd() - 0.5) * 8;
+    g.strokeStyle = `rgba(70,42,28,${0.12 + rnd() * 0.22})`; g.lineWidth = 0.6 + rnd() * 0.9;
+    tiled((ox, oy) => { g.beginPath(); g.moveTo(x + ox, y + oy); g.quadraticCurveTo(x + ox + l / 2, y + oy + d, x + ox + l, y + oy + d * 0.3); g.stroke(); });
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return (patinaTex = t);
+}
+
 /** Half-width of the palm at a height (0 heel .. 1 knuckles): narrow at the heel, full across the hand. */
 const palmHalf = (v: number) => 0.078 + 0.03 * smooth01(v / 0.55) - 0.006 * smooth01((v - 0.8) / 0.2);
 const PALM_Y0 = -0.118, PALM_Y1 = 0.078;
@@ -125,7 +157,7 @@ export function buildGlove(colors: GloveColors = TAN): THREE.Group {
   const g = new THREE.Group();
   g.name = 'glove';
   const grain = leatherGrain();
-  const leatherProps = { roughness: 0.58, metalness: 0, bumpMap: grain, bumpScale: 0.6 };
+  const leatherProps = { roughness: 0.66, metalness: 0, map: patina(), bumpMap: grain, bumpScale: 1.1 };
   const shellMat = new THREE.MeshStandardMaterial({ ...leatherProps, color: '#ffffff', vertexColors: true });
   const leather = new THREE.MeshStandardMaterial({ ...leatherProps, color: colors.leather });
   const leatherDark = new THREE.MeshStandardMaterial({ ...leatherProps, color: colors.dark, roughness: 0.64 });
@@ -342,6 +374,7 @@ export function buildHand(skin: string): THREE.Group {
   wrist.rotation.x = Math.PI / 2 - 0.35;
   wrist.position.set(0.004, -0.07, 0.1);
   g.add(wrist);
+  bake(g);
   return g;
 }
 
@@ -386,6 +419,18 @@ function ballTexture(): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
+}
+
+/**
+ * The streak behind a fast ball: as wide as the ball at the front (+Y), drawn
+ * out to nothing behind. The size of the ball itself, for the caller to stretch.
+ */
+export function ballStreak(): THREE.Mesh {
+  const g = new THREE.LatheGeometry([[0, -1], [0.3, -0.55], [0.62, 0], [0.86, 0.5], [0.98, 0.84], [0.7, 0.97], [0, 1]].map(([x, y]) => new THREE.Vector2(x * BALL_RADIUS, y * BALL_RADIUS)), 10);
+  const p = g.attributes.position, c = new Float32Array(p.count * 4);
+  for (let i = 0; i < p.count; i++) { const k = (p.getY(i) / BALL_RADIUS + 1) / 2; c.set([1, 1, 1, k * k], i * 4); }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 4));
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#fff1d6', vertexColors: true, transparent: true, opacity: 0.22, depthWrite: false }));
 }
 
 let ballTex: THREE.CanvasTexture | null = null;

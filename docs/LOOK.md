@@ -10,19 +10,43 @@ image or model files, and no extra render passes.
 | --- | --- | --- |
 | Grade | the film curve, then cool shadows, warm highlights, a little more colour and mid-tone shape | `look.ts`, as three's custom tone mapping |
 | Haze | air you can see: thicker near the ground, gold toward the sun, lavender away from it | `look.ts`, replaces three's fog |
-| Tree shadows | the trunks' long shadows raking across road and forest floor, warm light between | `look.ts`, `dappled(material)` |
-| Rim light | the low sun on the edge of a person and a glove | `look.ts`, `rim(material)` |
+| Tree shadows | every trunk's own long shadow raking across road and forest floor, warm light between: a map of where the sun reaches, painted once from where the trees really stand | `buildSunMap` in `terrain.ts`, read by `dappled(material)` in `look.ts` |
+| Leaves | cut-out boughs, fronds and grass, lit as a mass, glowing where the sun is behind them, moving in slow gusts that travel down the road | `leaves(material)` in `look.ts`, `foliage.ts` |
+| Rim light | the low sun on the edge of a person and a glove, and the ground's shade on their undersides | `look.ts`, `rim(material)` |
 | Shafts | sheets of light coming down through the trees, along the sun's own direction | `buildShafts`, one draw call |
 | Motes | pollen and dust drifting where the light is | `buildMotes`, one draw call |
 | Sky | painted in its shader: gold through rose and lavender to blue, high combed cloud lit from below, the sun and its glow | `world.ts` |
-| Redwoods | trunks that flare into the ground, furrowed bark, drooping tiers of boughs lit at their edges | `world.ts` |
-| Ground | a forest floor of moss, duff and needles; a worn road with tyre tracks, cracks, a patch and what is left of a centre line; needle drift at its edges; sword ferns | `world.ts` |
+| Redwoods | fluted trunks that spread into the ground, furrowed bark, boughs spiralling up to a spire | `world.ts`, `foliage.ts` |
+| Ground | a forest floor that banks up either side; a worn road with tyre tracks, cracks, a patch, what is left of a centre line and last night's rain standing in the low spots, reflecting the sky; edges lost under needles | `terrain.ts` |
+| Things to find | sword ferns, mossy boulders, a fallen redwood; the park's sign; and toward the meadow a red barn with its lamps lit, a split-rail fence, hay, a power line | `world.ts`, `barn.ts` |
+| Far away | two rows of treetops and the hills, each paler than the last | `world.ts` |
 | Ball | a thin dark edge, so it reads against a bright sky | `gear.ts` |
 
 The grade, haze, shadows and rim are small additions to the shaders three
 already runs for every material (`installLook()` patches its shader chunks once),
 so they cost arithmetic per pixel and nothing else. A material opts into tree
 shadows or rim light with a define.
+
+**The land is only a picture.** The ball bounces and people stand at y = 0, so
+the ground is dead flat for 7.4 m either side of the road's centre
+(`tests/unit/terrain.test.ts`), and a ball that rolls out past that is drawn
+lifted onto it (`World.groundAt`). Three or more players stand in a ring that
+backs off into the trees, so for them the land is let down flat
+(`World.relief`).
+
+## The interface
+
+Two things from this road, and nothing else: the park's sign, and the ball.
+
+- **Lettering** is National Park (`src/client/fonts/`, SIL Open Font License),
+  drawn from the routed wooden signs in the parks. Three weights, about 48 KB,
+  served by us. The sign on the road, the cap and the session card use it too.
+- **Plates** (`--plate`, `--plate-edge` in `style.css`): brown board with a cream
+  line routed just inside the edge. Everything that sits over the picture is on
+  one, so it reads on sky, leaves or road alike. They are painted, not blurred
+  glass: a backdrop blur over a moving picture is redone every frame.
+- **PLAY CATCH** is a baseball: white hide, a red seam at either end. The same
+  stitches run along the top of every sheet. Today's catch is a ticket.
 
 ## The players
 
@@ -33,7 +57,7 @@ pieces (`src/client/scene/body.ts`, each shape built once and shared):
 - a trunk with shoulders, a chest and a waist, in a T-shirt with a collar and a hem at the belt;
 - short sleeves with the arm coming out of them, a forearm that tapers to the wrist;
 - thighs and calves, trousers that stop above the ankle, a sock, a sneaker with a gum sole;
-- a head with a jaw, a nose, ears and eyes, a touch larger than life so a face and a cap read from across the road.
+- a head with a jaw, a nose, ears, eyes, brows and the start of a smile, a touch larger than life so a face and a cap read from across the road.
 
 Where two pieces meet at a knee, elbow or shoulder they both end exactly on
 the joint at the same radius, with a ball of (almost) that radius in it: however
@@ -81,7 +105,7 @@ are sprites, so they cost a draw call each, only for the people wearing them.
 - The sun: `SUN_DIR` in `look.ts`. Haze, shadows, rim, shafts and sky all read it.
 - Mood: the two split-tone colours and the saturation in `CustomToneMapping`;
   `toneMappingExposure` in `main.ts`.
-- How much shadow is on the road: the `smoothstep` thresholds on `dappleN`.
+- How much shadow is on the road: the strengths in `buildSunMap` (`terrain.ts`) and the two colours in `DAPPLE`.
 - Haze: the density constant (0.0046 per metre at ground level) and the two colours.
 
 ## Cost
@@ -89,12 +113,18 @@ are sprites, so they cost a draw call each, only for the people wearing them.
 Measured with two players in Chromium's software renderer at 390×664 (a CPU
 rasteriser, not a phone GPU: these say what changed, not how a phone runs it).
 
-| | Before the art pass | After it | With the new players |
+| | First art pass | Players and clothes | This one |
 | --- | --- | --- | --- |
-| Draw calls a frame | 123 | 117 | 119 to 127 |
-| Triangles a frame | 71 thousand | about 82 thousand | about 91 thousand |
-| Software render time a frame | 177 ms | about 230 ms | about 265 ms |
-| Building the world (first / second time on a page) | 99 ms / 98 ms | 133 ms / 10 ms | the same |
+| Draw calls a frame | 117 | 119 to 127 | 116 to 136 |
+| Triangles a frame | about 82 thousand | about 99 thousand | about 115 thousand |
+| Software render time a frame (one player in the forest, 390×844) | | 128 ms | 144 ms |
+
+The end-to-end run fails a frame over 140 calls or 120 thousand triangles. Most
+of the cost is pixels, so what matters is not painting any twice: things are
+drawn in the order they hide one another (people, trunks, leaves, ground, sky),
+and the trees are planted nearest first. Without that, the same picture took
+nearly twice as long. Bark has its relief painted on: a bump map over that much
+of the screen was the most expensive thing in the frame.
 
 A vignette was tried as a full-screen overlay and taken out: it made the
 browser composite a full-screen blend every frame, which showed up as CPU

@@ -26,7 +26,7 @@ export interface Recap {
 
 const W = 1080, H = 1350, PHOTO_H = 760, PAD = 64;
 const INK = '#1f1a15', PAPER = '#f8f2e7', CREAM = '#f7f0e3', STITCH = '#c8372d', MUTED = '#8a7d6b', GOLD = '#ffe1a8';
-const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+const FONT = '"National Park", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 
 const QUALITY: Record<string, string> = { perfect: 'Perfect pop', pocket: 'In the pocket', web: 'Off the web', bobble: 'Bobbled, held' };
 const STYLE: Record<string, string> = { dive: 'Diving catch', leap: 'Leaping grab', run: 'On the run', high: 'High snag', scoop: 'Scooped', backhand: 'Backhand', reach: 'Reaching grab' };

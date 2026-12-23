@@ -227,27 +227,34 @@ function wordmark(ink: string, dot: string): THREE.CanvasTexture | null {
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = H;
   const g = cv.getContext('2d')!;
-  const font = (px: number) => `900 ${px}px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif`;
-  let px = 104;
-  g.font = font(px);
-  const ctx = g as CanvasRenderingContext2D & { letterSpacing?: string };
-  ctx.letterSpacing = '-4px';
-  const fit = () => g.measureText('CATCH').width + g.measureText('.').width;
-  while (fit() > W * 0.9 && px > 40) { px -= 4; g.font = font(px); }
-  const w1 = g.measureText('CATCH').width, total = fit();
-  const x0 = (W - total) / 2, y = H * 0.74;
-  // A thin darker edge, the way the stitching sits up off the cloth.
-  g.lineJoin = 'round';
-  g.lineWidth = 6;
-  g.strokeStyle = 'rgba(0,0,0,0.35)';
-  g.strokeText('CATCH', x0, y);
-  g.fillStyle = ink;
-  g.fillText('CATCH', x0, y);
-  g.strokeText('.', x0 + w1, y);
-  g.fillStyle = dot;
-  g.fillText('.', x0 + w1, y);
+  const font = (px: number) => `800 ${px}px 'National Park', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif`;
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
+  const draw = () => {
+    g.clearRect(0, 0, W, H);
+    let px = 104;
+    g.font = font(px);
+    const ctx = g as CanvasRenderingContext2D & { letterSpacing?: string };
+    ctx.letterSpacing = '-4px';
+    const fit = () => g.measureText('CATCH').width + g.measureText('.').width;
+    while (fit() > W * 0.9 && px > 40) { px -= 4; g.font = font(px); }
+    const w1 = g.measureText('CATCH').width, total = fit();
+    const x0 = (W - total) / 2, y = H * 0.74;
+    // A thin darker edge, the way the stitching sits up off the cloth.
+    g.lineJoin = 'round';
+    g.lineWidth = 6;
+    g.strokeStyle = 'rgba(0,0,0,0.35)';
+    g.strokeText('CATCH', x0, y);
+    g.fillStyle = ink;
+    g.fillText('CATCH', x0, y);
+    g.strokeText('.', x0 + w1, y);
+    g.fillStyle = dot;
+    g.fillText('.', x0 + w1, y);
+    t.needsUpdate = true;
+  };
+  draw();
+  // (Again once the park's lettering has arrived.)
+  document.fonts?.load(font(60)).then(draw, () => {});
   t.anisotropy = 4;
   marks.set(ink + dot, t);
   return t;
