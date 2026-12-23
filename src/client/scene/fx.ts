@@ -1,9 +1,11 @@
-// Heat effects: smoke off a glove after a run of perfect catches, and embers
-// trailing the ball once the run is long. Each is one set of points drawn in a
+// What flies: smoke off a glove after a run of perfect catches, embers
+// trailing the ball once the run is long, dust and needles where it bounces,
+// gold off a perfect catch and round a milestone. Each kind is one set of points drawn in a
 // single call (a puff or an ember is a point with its own size and fade), so a
 // hot streak costs two draw calls at most.
 
 import * as THREE from 'three';
+import type { Vec3 } from '../../shared/vec';
 
 const VERT = /* glsl */ `
   attribute float aSize;
@@ -36,7 +38,7 @@ const FRAG = /* glsl */ `
     gl_FragColor = vec4(vColor, a * vAlpha);
   }`;
 
-interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size0: number; size1: number; a0: number; r: number; g: number; b: number }
+interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size0: number; size1: number; a0: number; r: number; g: number; b: number; /** How fast it is pulled down (m/s²). */ fall?: number }
 
 /** A small pool of soft round points: puffs that rise and spread, or embers that glow and fade. */
 class Points {
@@ -73,6 +75,7 @@ class Points {
     const alpha = this.geo.attributes.aAlpha as THREE.BufferAttribute, col = this.geo.attributes.aColor as THREE.BufferAttribute;
     this.ps.forEach((p, i) => {
       const k = p.age / p.life;
+      if (p.fall) p.vy -= p.fall * dt;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       if (drag) { const f = Math.exp(-drag * dt); p.vx *= f; p.vy *= f; p.vz *= f; }
       pos.setXYZ(i, p.x, p.y, p.z);
@@ -90,7 +93,7 @@ class Points {
 export class HeatFx {
   readonly group = new THREE.Group();
   // Dust: there at once, thinning as it spreads.
-  private smoke = new Points(48, false, (k) => Math.min(1, k / 0.06) * (1 - k));
+  private smoke = new Points(64, false, (k) => Math.min(1, k / 0.06) * (1 - k));
   // (Three a frame for up to half a second: enough for the whole tail at 60 frames a second.)
   // Embers: glow, then go out.
   private embers = new Points(96, true, (k) => Math.min(1, k / 0.04) * (1 - k * k * k));
@@ -120,6 +123,49 @@ export class HeatFx {
         vx: Math.cos(a) * s, vy: 0.25 + this.r() * 0.4, vz: Math.sin(a) * s,
         life: 0.7 + this.r() * 0.45, size0: 0.08, size1: 0.3 + this.r() * 0.18, a0: 0.7,
         r: 0.93, g: 0.86 - 0.1 * warm, b: 0.74 - 0.2 * warm,
+      });
+    }
+  }
+
+  /** The ball comes down: dust off the road, and the needles lying on it kicked up along the way it is going. */
+  bounce(at: Vec3, vel: Vec3, speed: number) {
+    const k = Math.min(1, speed / 14);
+    if (k < 0.12) return;
+    for (let i = 0, n = Math.round(3 + 5 * k); i < n; i++) {
+      const a = this.r() * Math.PI * 2, s = (0.3 + this.r() * 0.7) * (0.5 + k);
+      this.smoke.add({
+        x: at[0], y: 0.03, z: at[2], vx: Math.cos(a) * s + vel[0] * 0.07, vy: 0.15 + this.r() * 0.5 * k, vz: Math.sin(a) * s + vel[2] * 0.07,
+        life: 0.4 + this.r() * 0.4, size0: 0.06, size1: 0.2 + 0.26 * k * this.r(), a0: 0.42, r: 0.72, g: 0.6, b: 0.5,
+      });
+    }
+    for (let i = 0, n = Math.round(8 * k); i < n; i++) {
+      const a = this.r() * Math.PI * 2, s = 0.3 + this.r() * 0.9, l = 0.55 + this.r() * 0.45;
+      this.smoke.add({
+        x: at[0], y: 0.03, z: at[2], vx: Math.cos(a) * s + vel[0] * 0.12, vy: 0.9 + this.r() * 1.7 * k, vz: Math.sin(a) * s + vel[2] * 0.12, fall: 7,
+        life: 0.4 + this.r() * 0.3, size0: 0.035, size1: 0.03, a0: 1, r: 0.62 * l, g: 0.38 * l, b: 0.2 * l,
+      });
+    }
+  }
+
+  /** Dead in the pocket: a spit of gold off the leather, back the way the ball came. */
+  spark(at: THREE.Vector3, from: Vec3) {
+    const l = Math.hypot(from[0], from[1], from[2]) || 1;
+    for (let i = 0; i < 12; i++) {
+      const a = this.r() * Math.PI * 2, e = this.r() * 2 - 1, k = Math.sqrt(1 - e * e), s = 0.7 + this.r() * 1.5;
+      this.embers.add({
+        x: at.x, y: at.y, z: at.z, vx: Math.cos(a) * k * s - (from[0] / l) * 0.8, vy: e * s + 0.5, vz: Math.sin(a) * k * s - (from[2] / l) * 0.8, fall: 3,
+        life: 0.25 + this.r() * 0.3, size0: 0.05 + this.r() * 0.03, size1: 0.012, a0: 0.9, r: 1, g: 0.74 + this.r() * 0.16, b: 0.38,
+      });
+    }
+  }
+
+  /** A milestone: the air round a player fills with slow gold, like dust in the light. */
+  shower(at: THREE.Vector3) {
+    for (let i = 0; i < 40; i++) {
+      const a = this.r() * Math.PI * 2, d = 0.35 + this.r() * 1.1, s = 0.15 + this.r() * 0.45;
+      this.embers.add({
+        x: at.x + Math.cos(a) * d, y: 0.1 + this.r() * 1.5, z: at.z + Math.sin(a) * d, vx: Math.cos(a + 1.2) * s, vy: 0.9 + this.r() * 1.6, vz: Math.sin(a + 1.2) * s,
+        life: 0.9 + this.r() * 0.9, size0: 0.05 + this.r() * 0.05, size1: 0.015, a0: 0.85, r: 1, g: 0.68 + this.r() * 0.2, b: 0.3,
       });
     }
   }

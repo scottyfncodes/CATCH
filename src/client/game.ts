@@ -30,7 +30,7 @@ import { AimArc } from './scene/aim';
 import { Avatar } from './scene/avatar';
 import { CameraRig, type EyeShot } from './scene/camera';
 import { HeatFx } from './scene/fx';
-import { buildBall, contactShadow } from './scene/gear';
+import { ballStreak, buildBall, contactShadow } from './scene/gear';
 import { CatchGuide, type GuideState, TRAIL, Tier, type TierId } from './scene/guide';
 import { type World, buildWorld } from './scene/world';
 import { prefs, raiseRecord, recordFor, save } from './storage';
@@ -234,10 +234,7 @@ export class Game {
     this.rig.instant = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
     this.ballMesh = buildBall();
-    this.ballBlur = new THREE.Mesh(
-      new THREE.SphereGeometry(BALL_RADIUS, 12, 8),
-      new THREE.MeshBasicMaterial({ color: '#f4efe4', transparent: true, opacity: 0.22, depthWrite: false }),
-    );
+    this.ballBlur = ballStreak();
     this.ballShadow = contactShadow(0.3);
     this.scene.add(this.ballMesh, this.ballBlur, this.ballShadow, this.fx.group);
 
@@ -521,6 +518,8 @@ export class Game {
     for (const [id, p] of this.players) {
       if (!seen.has(id)) { p.avatar?.dispose(); p.label?.remove(); this.players.delete(id); }
     }
+    // (Three or more stand in a ring, and back off into the trees: the land lies flat for them.)
+    this.world.relief(this.players.size < 3);
     this.ev.roster(list, this.me);
   }
 
@@ -630,11 +629,15 @@ export class Game {
           const at = av ? [av.gloveWorldPos.x, av.gloveWorldPos.y, av.gloveWorldPos.z] as Vec3 : ev.pos;
           audio.pop({ speed: ev.speed, q: ev.q, g: ev.g ?? 0.6, pos: at, heat: ev.self ? 0 : this.nextHeat });
           if (av && !ev.self) this.smokeOff(av.gloveWorldPos, this.nextHeat);
+          if (av && ev.q === 'perfect' && this.traj) this.fx.spark(av.gloveWorldPos, velocityAt(this.traj, (ev.at - prev.t0) / 1000));
           if (av && this.traj) av.catchImpact(velocityAt(this.traj, (ev.at - prev.t0) / 1000), ev.speed);
           if (av) setTimeout(() => av.transfer(), 320);
           this.catchShow = { by: ev.by, perf };
         }
-        if (ev.milestone) audio.milestone();
+        if (ev.milestone) {
+          audio.milestone();
+          for (const a of [this.myAvatar, ...[...this.players.values()].map((p) => p.avatar)]) if (a) this.fx.shower(a.position);
+        }
         this.lastCatchPerf = 0;
         if (!ev.self) this.note(ev, prev);
         break;
@@ -1226,6 +1229,7 @@ export class Game {
     const heat = q === 'perfect' ? (this.score.heat ?? 0) + 1 : 0;
     this.popLocal(q, speed, grade, heat);
     if (this.myAvatar) this.smokeOff(this.myAvatar.gloveWorldPos, heat);
+    if (this.myAvatar && q === 'perfect') this.fx.spark(this.myAvatar.gloveWorldPos, vel);
     // The knock of the ball through your view, and a ring off the pocket.
     this.rig.kick(clamp(speed / 22, 0.35, 1));
     this.guide.burst(g, grade);
@@ -1430,6 +1434,7 @@ export class Game {
         while (this.impactIdx < this.traj.impacts.length && this.traj.impacts[this.impactIdx].t <= t) {
           const im = this.traj.impacts[this.impactIdx++];
           audio.thud(im.speed, im.pos);
+          this.fx.bounce(im.pos, vel, im.speed);
         }
       }
     } else visible = false;
@@ -1441,6 +1446,9 @@ export class Game {
     } else if (zip) this.seat = null;
     this.ballMesh.visible = visible;
     this.ballShadow.visible = visible;
+    // (The land rises away from the road; the ball's own ground does not. It is only drawn up there.)
+    const land = visible ? this.world.groundAt(pos.x, pos.z) : 0;
+    pos.y += land;
     this.ballMesh.position.copy(pos);
     // Spin about the right axis: backspin off the fingers in the air, rolling forward along the grass.
     if (zip) {
@@ -1466,16 +1474,16 @@ export class Game {
     if (this.ballBlur.visible) {
       const mineOut = b.thrower === this.me && b.phase === 'flight';
       const dir = tmpV.set(vel[0], vel[1], vel[2]).normalize();
-      const len = Math.min(2.6, sp * (mineOut ? 0.06 : 0.035));
+      const len = Math.min(3.2, sp * (mineOut ? 0.075 : 0.045));
       const wide = Math.max(s * 0.8, px * 1.5);
       this.ballBlur.position.copy(pos).addScaledVector(dir, -len / 2);
       this.ballBlur.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
       this.ballBlur.scale.set(wide, (len / (BALL_RADIUS * 2)) + s, wide);
-      (this.ballBlur.material as THREE.MeshBasicMaterial).opacity = mineOut ? 0.42 : 0.26;
+      (this.ballBlur.material as THREE.MeshBasicMaterial).opacity = mineOut ? 0.62 : 0.42;
     }
     // Ground shadow: the outfielder's depth cue. Sharper and darker as the ball comes down.
-    this.ballShadow.position.set(pos.x, 0.012, pos.z);
-    const hgt = Math.max(0, pos.y);
+    this.ballShadow.position.set(pos.x, land + 0.02, pos.z);
+    const hgt = Math.max(0, pos.y - land);
     this.ballShadow.scale.setScalar(0.6 + hgt * 0.16);
     (this.ballShadow.material as THREE.MeshBasicMaterial).opacity = (b.phase === 'held' ? 0.25 : 0.95) * Math.max(0.3, 1 - hgt / 7);
     audio.ball({ active: visible && zip, pos: [pos.x, pos.y, pos.z], vel, airborne, rolling });

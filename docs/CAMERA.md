@@ -24,7 +24,7 @@ close shot, and that nothing changes up close.
 ## Frame cost
 
 `debugState().draw` reports the last frame's draw calls and triangles. With two
-players: 115 draw calls, about 70 thousand triangles (shadow pass included).
+players: about 125 draw calls, about 115 thousand triangles (shadow pass included).
 The glove's parts are welded into one mesh per leather for each piece that
 moves as one (`bake` in `gear.ts`); before that it was 160. The e2e suite fails
 a frame over 140 calls.

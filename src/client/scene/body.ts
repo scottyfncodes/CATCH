@@ -59,11 +59,11 @@ export function limbs(w: number) {
   const s = (p: [number, number][]) => p.map(([r, y]) => [r * w, y] as [number, number]);
   return {
     // Hip to knee: full at the top, tapering to the knee.
-    thigh: limbGeo('thigh' + k, s([[0.07, -0.04], [0.09, 0.04], [0.092, 0.22], [0.082, 0.55], [0.067, 0.88], [KNEE, 1]])),
+    thigh: limbGeo('thigh' + k, s([[0.05, -0.15], [0.083, -0.08], [0.093, 0.04], [0.093, 0.22], [0.082, 0.55], [0.067, 0.88], [KNEE, 1]])),
     // Knee to the ankle: the calf, then a trouser leg that hangs straight and breaks a little over the shoe.
     shin: limbGeo('shin' + k, s([[KNEE, 0], [0.067, 0.1], [0.069, 0.3], [0.061, 0.6], [0.057, 0.8], [0.06, 0.9], [0.064, 0.955], [0.056, 0.965]])),
-    // Shoulder to just above the elbow: a T-shirt sleeve, a little loose, with a hem.
-    sleeve: limbGeo('sleeve' + k, s([[SHOULDER, 0], [0.055, 0.18], [0.054, 0.48], [0.056, 0.58], [0.05, 0.595]])),
+    // Shoulder to just above the elbow: a T-shirt sleeve, rounded over the shoulder, a little loose, with a hem.
+    sleeve: limbGeo('sleeve' + k, s([[0.02, -0.17], [0.0385, -0.128], [0.0495, -0.068], [SHOULDER + 0.0006, 0], [0.056, 0.2], [0.058, 0.46], [0.061, 0.6], [0.0605, 0.625], [0.05, 0.63]]), 12),
     // The arm coming out of it, down to the elbow.
     upperArm: limbGeo('upper' + k, s([[0.043, 0.3], [0.047, 0.5], [0.044, 0.8], [ELBOW, 1]])),
     // Elbow to wrist: fuller below the elbow, fine at the wrist.
@@ -79,7 +79,7 @@ export function torsoRadius(y: number): number {
   return P[P.length - 1][0];
 }
 /** The shirt, hem to collar: a little loose at the hem (which stops at the belt, clear of the legs), in at the waist, out to the chest and shoulders, up to the neck. */
-const TORSO: [number, number][] = [[0.157, -0.022], [0.16, 0.0], [0.153, 0.06], [0.149, 0.14], [0.16, 0.26], [0.172, 0.37], [0.176, 0.44], [0.166, 0.5], [0.128, 0.546], [0.08, 0.574], [0.058, 0.588]];
+const TORSO: [number, number][] = [[0.157, -0.022], [0.16, 0.0], [0.153, 0.06], [0.149, 0.14], [0.16, 0.26], [0.172, 0.37], [0.176, 0.44], [0.169, 0.5], [0.146, 0.538], [0.092, 0.572], [0.058, 0.588]];
 /** How much wider than deep the shoulders are, compared with the waist. */
 export const torsoSpread = (y: number) => 1 + 0.12 * smooth01((y - 0.24) / 0.24);
 
@@ -147,6 +147,21 @@ export function torsoBand(y: number, h: number): THREE.BufferGeometry {
   });
 }
 
+/**
+ * The seat of the trousers, in the pelvis's frame: full at the belt, drawn in
+ * underneath, so the thighs come forward out of it and meet in a seam.
+ */
+export function hipsGeo(): THREE.BufferGeometry {
+  return once('hips', () => {
+    const g = lathe([[0.03, -0.074], [0.08, -0.064], [0.112, -0.034], [0.126, 0.01], [0.128, 0.045], [0.124, 0.08]], 16);
+    const p = g.attributes.position;
+    // (Rounder behind than in front.)
+    for (let i = 0; i < p.count; i++) { const z = p.getZ(i), y = p.getY(i); p.setX(i, p.getX(i) * 1.3); p.setZ(i, z * (z > 0 ? 0.78 : 0.68 - 0.12 * smooth01(-y / 0.08))); }
+    g.computeVertexNormals();
+    return g;
+  });
+}
+
 /** The ribbed collar of the shirt, round the base of the neck. */
 export function collarGeo(): THREE.BufferGeometry {
   return once('collar', () => { const g = new THREE.TorusGeometry(0.062, 0.011, 6, 18); g.rotateX(Math.PI / 2); g.scale(1, 1, 1.05); return g; });
@@ -194,15 +209,24 @@ export function headGeo(): THREE.BufferGeometry {
   });
 }
 
-/** Eyes: two dark, slightly oval dots. One mesh. */
+/** The face: two dark, slightly oval eyes, brows over them, the start of a smile. One mesh. */
 export function eyesGeo(): THREE.BufferGeometry {
-  return once('eyes', () => mergeGeometries([-1, 1].map((sx) => {
-    const e = new THREE.SphereGeometry(1, 8, 6);
-    e.scale(0.0105, 0.0135, 0.006);
-    e.rotateY(sx * 0.32);
-    e.translate(sx * 0.037, 0.012, -0.0965);
-    return plain(e);
-  }))!);
+  return once('eyes', () => {
+    const parts: THREE.BufferGeometry[] = [-1, 1].flatMap((sx) => {
+      const e = new THREE.SphereGeometry(1, 10, 8);
+      e.scale(0.0105, 0.0135, 0.006);
+      e.rotateY(sx * 0.32);
+      e.translate(sx * 0.037, 0.012, -0.0965);
+      const b = new THREE.CapsuleGeometry(0.0034, 0.02, 2, 6);
+      b.rotateZ(Math.PI / 2 - sx * 0.16);
+      b.rotateY(sx * 0.36);
+      b.translate(sx * 0.039, 0.04, -0.0975);
+      return [e, b];
+    });
+    const smile = [-1, -0.5, 0, 0.5, 1].map((k) => new THREE.Vector3(k * 0.021, -0.052 + 0.006 * k * k, -0.1035 + 0.006 * k * k));
+    parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(smile), 8, 0.0021, 5));
+    return mergeGeometries(parts.map(plain))!;
+  });
 }
 
 /**

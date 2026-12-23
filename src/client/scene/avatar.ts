@@ -10,10 +10,10 @@ import { Arm } from '../../shared/protocol';
 import { type Vec3, clamp, wrapAngle } from '../../shared/vec';
 import { DELIVERY_LENGTH, type DeliveryPose, LAND_TIME, RELEASE_TIME, type Windup, deliveryPose, exaggerate, getWindup, pelvisHeight, windupPose, windupScale } from '../../shared/windups';
 import { BUILDS, GLOVES, HAIR_COLORS, HATS, type Hat, PANTS, S, SKINS, type Style, TOPS } from '../../shared/style';
-import { buildGlove, buildHand, setGloveClosure } from './gear';
+import { buildGlove, buildHand, contactShadow, setGloveClosure } from './gear';
 import { rim } from './look';
 import { type Tick, type WearFrame, buildHat, decorateGlove, dress, hatCovers } from './wear';
-import { ELBOW, KNEE, SHOULDER, collarGeo, eyesGeo, headGeo, jointGeo, limbs, neckGeo, shoeGeo, torsoGeo } from './body';
+import { ELBOW, KNEE, SHOULDER, collarGeo, eyesGeo, headGeo, hipsGeo, jointGeo, limbs, neckGeo, shoeGeo, torsoGeo } from './body';
 
 
 /** Hair, drawn so it sits under whatever is on the head. */
@@ -169,6 +169,8 @@ export class Avatar {
   private dw = 0;
   private dpose: DeliveryPose | null = null;
   private feetOwned = false;
+  /** The soft dark under them. */
+  private contact: THREE.Mesh | null = null;
   /** Walking back to the spot after a delivery (1), or not (0); `recoverW` is the same, eased. */
   private recover = 0;
   private recoverW = 0;
@@ -244,9 +246,8 @@ export class Avatar {
 
     // Pelvis carries the torso; it drops and shifts with weight.
     // (The hips fade with the head and chest in first person: from above they are just a blob.)
-    const hips = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.1, 4, 10), core(PANTS[style[S.pants]], 0.86));
-    hips.rotation.z = Math.PI / 2;
-    hips.scale.set(w, 1, 0.8 * w);
+    const hips = new THREE.Mesh(hipsGeo(), core(PANTS[style[S.pants]], 0.86));
+    hips.scale.set(w, 1, w);
     this.pelvis.add(hips);
     this.root.add(this.pelvis);
     this.torso.position.y = 0.04;
@@ -312,6 +313,8 @@ export class Avatar {
     for (const o of [...this.armSegs, ...this.elbows, this.glove, this.handMesh, ...this.legSegs, ...this.knees, ...this.shoes]) o.matrixAutoUpdate = true;
 
     this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
+    // Where the feet meet the ground (the sun's own shadow falls away behind them; not drawn without a page, as in the tests).
+    if (typeof document !== 'undefined') { this.contact = contactShadow(0.95); this.root.add(this.contact); }
     if (worn.group.userData.noShadow) worn.group.traverse((o) => { o.castShadow = false; });
     worn.group.traverse((o) => { if (o.userData.noShadow) o.castShadow = false; });
     this.feet = [0, 1].map(() => ({ pos: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: 1, stepping: false, down: 1, dur: 0.3 }));
@@ -916,6 +919,7 @@ export class Avatar {
     this.elbows[1].position.copy(elbow);
     const tFore = tmpA.subVectors(wrist, elbow).normalize();
     this.handBall.copy(wrist).addScaledVector(tFore, 0.075);
+    if (this.contact) this.contact.position.set(this.pelvis.position.x, 0.016, this.pelvis.position.z);
     this.handMesh.position.copy(this.handBall);
     this.handMesh.lookAt(tmpB.copy(this.handBall).addScaledVector(tFore, -1));
     this.handBall.y += lift;

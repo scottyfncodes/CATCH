@@ -1,13 +1,14 @@
 // The look: golden hour on a road through the redwoods.
 //
-// Four things make the picture, and all of them live in the shaders every
+// Five things make the picture, and all of them live in the shaders every
 // material already runs (no extra passes, nothing to composite):
 //
 //   grade     the film curve, then cool shadows and warm highlights
 //   haze      air you can see: thicker near the ground, gold toward the sun,
 //             lavender away from it
-//   dapple    the long shadows of the trunks raking across the road and the
+//   dapple    the trunks' own long shadows raking across the road and the
 //             forest floor, warm light between them
+//   leaves    lit as a mass, glowing where the sun is behind them, moving in the air
 //   rim       the low sun catching the edge of a person
 //
 // plus two things that are drawn: shafts of light coming down through the
@@ -81,27 +82,32 @@ export function installLook() {
       gl_FragColor.rgb = mix( gl_FragColor.rgb, hazeCol, hazeK );
     #endif`;
 
-  // ---- dapple (materials that ask for it with the DAPPLE define)
+  // ---- dapple (materials that ask for it with the DAPPLE define): where the sun gets
+  // through the trees, from the map of the trunks' own shadows (see buildSunMap in terrain.ts)
   C.color_pars_fragment += /* glsl */`
     #ifdef DAPPLE
-      float dappleHash( vec2 p ) { vec3 q3 = fract( vec3( p.xyx ) * 0.1031 ); q3 += dot( q3, q3.yzx + 33.33 ); return fract( ( q3.x + q3.y ) * q3.z ); }
-      float dappleNoise( vec2 p ) {
-        vec2 i = floor( p ), f = fract( p );
-        f = f * f * ( 3.0 - 2.0 * f );
-        return mix( mix( dappleHash( i ), dappleHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( dappleHash( i + vec2( 0.0, 1.0 ) ), dappleHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
-      }
+      uniform sampler2D uSunMap;
+      uniform vec4 uSunRect;
     #endif`;
   C.color_fragment += /* glsl */`
     #if defined( DAPPLE ) && defined( USE_FOG )
-      vec2 dappleP = ( cameraPosition + vFogVec ).xz;
-      // Across the sun and along it: shadows of trunks are long and thin.
-      vec2 dappleS = normalize( ${SUN}.xz );
-      vec2 dappleQ = vec2( dot( dappleP, vec2( - dappleS.y, dappleS.x ) ), dot( dappleP, dappleS ) );
-      float dappleN = dappleNoise( dappleQ * vec2( 0.4, 0.07 ) ) * 0.6 + dappleNoise( dappleQ * vec2( 1.05, 0.21 ) + 7.3 ) * 0.4;
-      float dappleLit = smoothstep( 0.36, 0.56, dappleN );
-      // (Far off it settles to an even tone rather than shimmer.)
-      dappleLit = mix( dappleLit, 0.45, smoothstep( 70.0, 190.0, length( vFogVec ) ) );
-      diffuseColor.rgb *= mix( vec3( 0.6, 0.66, 0.84 ), vec3( 1.22, 1.07, 0.84 ), dappleLit );
+      vec3 dapP = cameraPosition + vFogVec;
+      // (Something standing up is lit by the ray that would have reached the ground behind it.)
+      vec2 dapQ = dapP.xz - ${SUN}.xz * ( max( dapP.y, 0.0 ) / ${SUN}.y ) * float( DAPPLE );
+      vec2 dapUv = ( dapQ - uSunRect.xy ) / uSunRect.zw;
+      vec2 dapE = smoothstep( 0.0, 0.06, dapUv ) * smoothstep( 0.0, 0.06, 1.0 - dapUv );
+      float dapLit = mix( 0.5, texture2D( uSunMap, dapUv ).r, dapE.x * dapE.y );
+      diffuseColor.rgb *= mix( vec3( 0.58, 0.61, 0.74 ), vec3( 1.9, 1.52, 1.0 ), dapLit );
+    #endif`;
+
+  // ---- leaves (materials that ask for it with the LEAF define): lit as a mass, not as
+  // cards, glowing when the sun is behind them, and as thick far away as they are close to
+  C.normal_fragment_begin = C.normal_fragment_begin.replace('#ifdef DOUBLE_SIDED', '#if defined( DOUBLE_SIDED ) && ! defined( LEAF )');
+  C.map_fragment += /* glsl */`
+    #if defined( LEAF ) && defined( USE_MAP )
+      vec2 leafD = vMapUv * vec2( textureSize( map, 0 ) );
+      float leafMip = max( 0.0, 0.5 * log2( max( dot( dFdx( leafD ), dFdx( leafD ) ), dot( dFdy( leafD ), dFdy( leafD ) ) ) ) );
+      diffuseColor.a *= 1.0 + leafMip * 0.28;
     #endif`;
 
   // ---- rim (materials that ask for it with the RIM define)
@@ -109,7 +115,14 @@ export function installLook() {
     #ifdef RIM
       float rimF = pow( 1.0 - clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 ), 3.0 );
       vec3 rimSun = normalize( ( viewMatrix * vec4( ${SUN}, 0.0 ) ).xyz );
+      // Undersides see the ground, not the sky: under the arms, the chin, the brim, the seat.
+      float rimUp = dot( normal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );
+      outgoingLight *= mix( vec3( 0.56, 0.5, 0.5 ), vec3( 1.0 ), smoothstep( -0.95, 0.15, rimUp ) );
       outgoingLight += vec3( 1.0, 0.7, 0.4 ) * rimF * clamp( dot( normal, rimSun ) * 0.6 + 0.55, 0.0, 1.0 ) * float( RIM );
+    #endif
+    #if defined( LEAF ) && defined( USE_FOG )
+      float leafThru = pow( max( dot( normalize( vFogVec ), ${SUN} ), 0.0 ), 3.0 );
+      outgoingLight += diffuseColor.rgb * vec3( 1.9, 1.5, 0.55 ) * leafThru * float( LEAF );
     #endif
     ` + C.opaque_fragment;
 }
@@ -121,10 +134,55 @@ export function rim<T extends THREE.Material>(mat: T, amount = 0.4): T {
   return mat;
 }
 
-/** The trunks' long shadows fall across this (the ground). */
-export function dappled<T extends THREE.Material>(mat: T): T {
-  const d = mat as THREE.Material & { defines?: Record<string, unknown> };
-  d.defines = { ...(d.defines ?? {}), DAPPLE: 1 };
+/** Uniforms every material that uses them shares: the clock the wind blows by, and the map of the light on the ground. */
+export const shared = {
+  uWind: { value: 0 },
+  uSunMap: { value: null as THREE.Texture | null },
+  /** Where the map lies: x, z of its corner, then its width and depth (m). */
+  uSunRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+};
+
+type Patched = THREE.Material & { defines?: Record<string, unknown> };
+function extend(mat: THREE.Material, key: string, defines: Record<string, unknown>, vertex?: (src: string) => string) {
+  const d = mat as Patched;
+  d.defines = { ...(d.defines ?? {}), ...defines };
+  const before = mat.onBeforeCompile.bind(mat), name = (mat.userData.look = `${mat.userData.look ?? ''}|${key}`);
+  mat.onBeforeCompile = (sh, r) => {
+    before(sh, r);
+    Object.assign(sh.uniforms, shared);
+    if (vertex) sh.vertexShader = vertex(sh.vertexShader);
+  };
+  mat.customProgramCacheKey = () => name;
+}
+
+/**
+ * The sun comes through the trees onto this: the trunks' long shadows, and the
+ * warm light between them. `standing`: how much its height counts (1 for something upright).
+ */
+export function dappled<T extends THREE.Material>(mat: T, standing = 0): T {
+  extend(mat, 'dapple', { DAPPLE: standing.toFixed(2) });
+  return mat;
+}
+
+/**
+ * Leaves: a cut-out that glows with the sun behind it (`glow`) and moves in the
+ * wind, `sway` metres at the free end (uv.x = 1 is the tip, 0 is where it is attached).
+ */
+export function leaves<T extends THREE.Material>(mat: T, glow: number, sway: number): T {
+  extend(mat, `leaf${sway}`, { LEAF: glow.toFixed(2) }, (src) => src
+    .replace('#include <common>', '#include <common>\nuniform float uWind;')
+    .replace('#include <project_vertex>', /* glsl */`
+      vec4 mvPosition = vec4( transformed, 1.0 );
+      #ifdef USE_INSTANCING
+        mvPosition = instanceMatrix * mvPosition;
+      #endif
+      // Slow gusts travelling down the road, and a quicker flutter on top of them.
+      float swayT = uv.x * uv.x * ${sway.toFixed(3)};
+      float gust = sin( uWind * 0.9 + mvPosition.x * 0.14 + mvPosition.z * 0.11 );
+      mvPosition.x += swayT * ( 0.6 * gust + 0.4 * sin( uWind * 2.3 + mvPosition.z * 1.3 + mvPosition.y ) );
+      mvPosition.y += swayT * 0.45 * sin( uWind * 1.7 + mvPosition.x * 0.9 + mvPosition.z * 0.4 );
+      mvPosition = modelViewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;`));
   return mat;
 }
 
